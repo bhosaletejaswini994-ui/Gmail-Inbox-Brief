@@ -1,0 +1,19 @@
+# Build environments and caches
+.build-venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.DS_Store
+
+# Build artifacts (regenerate with ./build_macos_dmg.sh)
+inbox_brief/_version.py
+dist/
+build/pyinstaller-work/
+build/*.spec
+build/AppIcon.iconset/
+build/AppIcon.icns
+build/AppIcon.ico
+build_output.log
+build_output*.log

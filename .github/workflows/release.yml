@@ -1,0 +1,212 @@
+name: Build and Release
+
+# Pushing to main publishes/updates a release for the version in
+# inbox_brief/__init__.py.  Pushing a tag such as v1.0.1 publishes that tag.
+# You can also start a release manually from the Actions tab.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (blank uses __version__)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(sed -n 's/^[[:space:]]*__version__ = "\([^"]*\)"$/\1/p' inbox_brief/__init__.py | head -n1)"
+            TAG="v${VERSION}"
+          fi
+          if [[ -z "${VERSION}" ]]; then
+            echo "Could not determine a version." >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${TAG} (${VERSION})"
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-latest is Apple Silicon; macos-15-intel is Intel.
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      APP_VERSION: ${{ needs.version.outputs.version }}
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build DMG
+        shell: bash
+        run: ./build_macos_dmg.sh
+      - name: Run tests
+        shell: bash
+        run: .build-venv/bin/python -m unittest discover -s tests
+      - name: Name release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp "dist/Inbox Brief.dmg" "release/Inbox-Brief-${APP_VERSION}-macOS-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Windows (x64)
+    needs: version
+    runs-on: windows-latest
+    env:
+      APP_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+          }
+      - name: Build installer and portable zip
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./build_windows.ps1
+      - name: Verify Windows Credential Manager
+        shell: pwsh
+        run: |
+          & ".build-venv\Scripts\python.exe" -c "from inbox_brief.credentials import WindowsCredentialStore; s = WindowsCredentialStore(); e = 'ci@example.com'; s.set(e, 'abcdefghijklmnop'); assert s.get(e) == 'abcdefghijklmnop'; s.delete(e); assert s.get(e) is None; print('Windows Credential Manager OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run cross-platform tests
+        shell: pwsh
+        run: |
+          & ".build-venv\Scripts\python.exe" -m unittest discover -s tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item "dist\Inbox-Brief-$env:APP_VERSION-windows-x64-Setup.exe" "release\"
+          Copy-Item "dist\Inbox-Brief-$env:APP_VERSION-windows-x64-portable.zip" "release\"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            release/*.exe
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [version, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+          cat > release-notes.md <<EOF
+          Your day in email, summarized into one calm daily read.
+
+          ## Downloads
+
+          | Platform | File |
+          |---|---|
+          | macOS (Apple Silicon) | Inbox-Brief-${VERSION}-macOS-arm64.dmg |
+          | macOS (Intel) | Inbox-Brief-${VERSION}-macOS-x64.dmg |
+          | Windows 10/11 (64-bit) | Inbox-Brief-${VERSION}-windows-x64-Setup.exe |
+          | Windows portable | Inbox-Brief-${VERSION}-windows-x64-portable.zip |
+
+          ## Install
+
+          **macOS:** open the DMG, drag Inbox Brief to Applications, and launch it.
+          The app is ad-hoc signed, so on first launch use right-click (Control-click)
+          > Open if Gatekeeper asks. You can also run:
+          xattr -dr com.apple.quarantine "/Applications/Inbox Brief.app"
+
+          **Windows:** run the Setup installer. SmartScreen may warn because this
+          build is not code-signed; choose More info > Run anyway if you trust the
+          download. The portable zip contains the same app without an installer.
+
+          ## First launch
+
+          Connect Gmail with a 16-character Google App Password from
+          https://myaccount.google.com/apppasswords (2-Step Verification must be on).
+          The password is stored in the macOS Keychain or Windows Credential Manager;
+          summaries are generated locally and nothing is sent to a third-party AI
+          service.
+
+          Built automatically from ${GITHUB_REPOSITORY} at ${GITHUB_SHA}.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "Inbox Brief $VERSION" --notes-file release-notes.md
+          else
+            TARGET_ARGS=()
+            if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+              TARGET_ARGS=(--target "${GITHUB_SHA}")
+            fi
+            gh release create "$TAG" release-assets/* \
+              --title "Inbox Brief $VERSION" \
+              --notes-file release-notes.md \
+              "${TARGET_ARGS[@]}"
+          fi
