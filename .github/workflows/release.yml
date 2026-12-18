@@ -198,15 +198,18 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release already exists (e.g. next push to main): refresh its assets and notes.
             gh release upload "$TAG" release-assets/* --clobber
             gh release edit "$TAG" --title "Inbox Brief $VERSION" --notes-file release-notes.md
+          elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            # Tag exists but has no release yet: attach the release to that tag.
+            gh release create "$TAG" release-assets/* \
+              --title "Inbox Brief $VERSION" \
+              --notes-file release-notes.md
           else
-            TARGET_ARGS=()
-            if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-              TARGET_ARGS=(--target "${GITHUB_SHA}")
-            fi
+            # Brand-new version: create the tag at this commit and publish the release.
             gh release create "$TAG" release-assets/* \
               --title "Inbox Brief $VERSION" \
               --notes-file release-notes.md \
-              "${TARGET_ARGS[@]}"
+              --target "${GITHUB_SHA}"
           fi
