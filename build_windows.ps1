@@ -81,9 +81,9 @@ Compress-Archive -Path (Join-Path $Root "dist\$AppName") -DestinationPath $Porta
 
 Write-Host "Finding Inno Setup..."
 $Iscc = $null
-foreach ($Root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
-    if ($Root) {
-        $Candidate = Join-Path $Root "Inno Setup 6\ISCC.exe"
+foreach ($ProgramRoot in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+    if ($ProgramRoot) {
+        $Candidate = Join-Path $ProgramRoot "Inno Setup 6\ISCC.exe"
         if (Test-Path $Candidate) { $Iscc = $Candidate; break }
     }
 }
