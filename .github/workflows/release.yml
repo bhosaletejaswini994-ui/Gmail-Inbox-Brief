@@ -1,8 +1,9 @@
 name: Build and Release
 
-# Pushing to main publishes/updates a release for the version in
-# inbox_brief/__init__.py.  Pushing a tag such as v1.0.1 publishes that tag.
-# You can also start a release manually from the Actions tab.
+# Pushing to main publishes/updates two GitHub Releases — one for macOS and
+# one for Windows — for the version in inbox_brief/__init__.py.  Pushing a tag
+# such as v1.0.1 publishes that version as a macOS release and a Windows
+# release.  You can also start a release manually from the Actions tab.
 
 on:
   push:
@@ -144,7 +145,7 @@ jobs:
           retention-days: 14
 
   release:
-    name: Publish GitHub Release
+    name: Publish GitHub Releases
     needs: [version, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
@@ -153,63 +154,109 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Publish release
+      - name: Publish macOS and Windows releases
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
+          BASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           ls -lh release-assets
 
-          cat > release-notes.md <<EOF
+          MAC_TAG="${BASE_TAG}-macos"
+          WIN_TAG="${BASE_TAG}-windows"
+
+          cat > release-notes-macos.md <<EOF
           Your day in email, summarized into one calm daily read.
+
+          This release contains the **macOS** builds of Inbox Brief ${VERSION}.
 
           ## Downloads
 
-          | Platform | File |
+          | Mac | File |
           |---|---|
-          | macOS (Apple Silicon) | Inbox-Brief-${VERSION}-macOS-arm64.dmg |
-          | macOS (Intel) | Inbox-Brief-${VERSION}-macOS-x64.dmg |
-          | Windows 10/11 (64-bit) | Inbox-Brief-${VERSION}-windows-x64-Setup.exe |
-          | Windows portable | Inbox-Brief-${VERSION}-windows-x64-portable.zip |
+          | Apple Silicon (arm64) | Inbox-Brief-${VERSION}-macOS-arm64.dmg |
+          | Intel (x64) | Inbox-Brief-${VERSION}-macOS-x64.dmg |
 
           ## Install
 
-          **macOS:** open the DMG, drag Inbox Brief to Applications, and launch it.
-          The app is ad-hoc signed, so on first launch use right-click (Control-click)
-          > Open if Gatekeeper asks. You can also run:
+          Open the DMG, drag **Inbox Brief** to **Applications**, and launch it.
+          The app is ad-hoc signed, so on first launch use right-click
+          (Control-click) > **Open** if Gatekeeper asks. You can also run:
+
           xattr -dr com.apple.quarantine "/Applications/Inbox Brief.app"
 
-          **Windows:** run the Setup installer. SmartScreen may warn because this
-          build is not code-signed; choose More info > Run anyway if you trust the
-          download. The portable zip contains the same app without an installer.
+          The Windows build is published as a separate release:
+          **Inbox Brief ${VERSION} for Windows**.
 
           ## First launch
 
           Connect Gmail with a 16-character Google App Password from
           https://myaccount.google.com/apppasswords (2-Step Verification must be on).
-          The password is stored in the macOS Keychain or Windows Credential Manager;
-          summaries are generated locally and nothing is sent to a third-party AI
-          service.
+          The password is stored in the macOS Keychain; summaries are generated
+          locally and nothing is sent to a third-party AI service.
 
           Built automatically from ${GITHUB_REPOSITORY} at ${GITHUB_SHA}.
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # Release already exists (e.g. next push to main): refresh its assets and notes.
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --title "Inbox Brief $VERSION" --notes-file release-notes.md
-          elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-            # Tag exists but has no release yet: attach the release to that tag.
-            gh release create "$TAG" release-assets/* \
-              --title "Inbox Brief $VERSION" \
-              --notes-file release-notes.md
-          else
-            # Brand-new version: create the tag at this commit and publish the release.
-            gh release create "$TAG" release-assets/* \
-              --title "Inbox Brief $VERSION" \
-              --notes-file release-notes.md \
-              --target "${GITHUB_SHA}"
+          cat > release-notes-windows.md <<EOF
+          Your day in email, summarized into one calm daily read.
+
+          This release contains the **Windows** builds of Inbox Brief ${VERSION}.
+
+          ## Downloads
+
+          | Windows 10/11 (64-bit) | File |
+          |---|---|
+          | Installer | Inbox-Brief-${VERSION}-windows-x64-Setup.exe |
+          | Portable (no install) | Inbox-Brief-${VERSION}-windows-x64-portable.zip |
+
+          ## Install
+
+          Run the Setup installer and follow the steps. SmartScreen may warn
+          because this build is not code-signed; choose **More info** >
+          **Run anyway** if you trust the download. The portable zip contains
+          the same app without an installer.
+
+          The macOS builds are published as a separate release:
+          **Inbox Brief ${VERSION} for macOS**.
+
+          ## First launch
+
+          Connect Gmail with a 16-character Google App Password from
+          https://myaccount.google.com/apppasswords (2-Step Verification must be on).
+          The password is stored in Windows Credential Manager; summaries are
+          generated locally and nothing is sent to a third-party AI service.
+
+          Built automatically from ${GITHUB_REPOSITORY} at ${GITHUB_SHA}.
+          EOF
+
+          shopt -s nullglob
+          mac_files=(release-assets/*-macOS-*.dmg)
+          win_files=(release-assets/*-windows-x64-*)
+          if [ "${#mac_files[@]}" -eq 0 ] || [ "${#win_files[@]}" -eq 0 ]; then
+            echo "Missing release assets (mac: ${#mac_files[@]}, windows: ${#win_files[@]})" >&2
+            exit 1
           fi
+
+          publish_release() {
+            local tag="$1"
+            local title="$2"
+            local notes="$3"
+            shift 3
+            if gh release view "$tag" >/dev/null 2>&1; then
+              # Already published (e.g. next push to main): refresh assets and notes.
+              gh release upload "$tag" "$@" --clobber
+              gh release edit "$tag" --title "$title" --notes-file "$notes"
+            elif gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+              # Tag exists but has no release yet: attach the release to that tag.
+              gh release create "$tag" "$@" --title "$title" --notes-file "$notes"
+            else
+              # Brand-new version: create the tag at this commit and publish the release.
+              gh release create "$tag" "$@" --title "$title" --notes-file "$notes" --target "${GITHUB_SHA}"
+            fi
+          }
+
+          publish_release "$MAC_TAG" "Inbox Brief ${VERSION} for macOS" "release-notes-macos.md" "${mac_files[@]}"
+          publish_release "$WIN_TAG" "Inbox Brief ${VERSION} for Windows" "release-notes-windows.md" "${win_files[@]}"

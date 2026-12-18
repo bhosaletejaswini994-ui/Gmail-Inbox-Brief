@@ -27,14 +27,10 @@ Everything is summarized **locally on your computer** with transparent, determin
 
 ## Install from a release
 
-Download the latest builds from the repository's **Releases** page:
+Every version is published as **two releases** on the repository's **Releases** page:
 
-| Platform | File |
-|---|---|
-| macOS (Apple Silicon) | `Inbox-Brief-<version>-macOS-arm64.dmg` |
-| macOS (Intel) | `Inbox-Brief-<version>-macOS-x64.dmg` |
-| Windows 10/11 (64-bit) | `Inbox-Brief-<version>-windows-x64-Setup.exe` |
-| Windows portable | `Inbox-Brief-<version>-windows-x64-portable.zip` |
+- **Inbox Brief `<version>` for macOS** — `Inbox-Brief-<version>-macOS-arm64.dmg` (Apple Silicon) and `Inbox-Brief-<version>-macOS-x64.dmg` (Intel)
+- **Inbox Brief `<version>` for Windows** — `Inbox-Brief-<version>-windows-x64-Setup.exe` and `Inbox-Brief-<version>-windows-x64-portable.zip`
 
 ### macOS
 
@@ -226,21 +222,20 @@ Set `$env:APP_VERSION = "1.2.3"` before running to build a different version.
 
 ### GitHub Actions releases
 
-The workflow at `.github/workflows/release.yml` builds all installers and publishes them to the repository's **Releases** page.
+The workflow at `.github/workflows/release.yml` builds all installers and publishes them to the repository's **Releases** page as two releases per version:
+
+| Release title | Tag | Assets |
+|---|---|---|
+| `Inbox Brief <version> for macOS` | `v<version>-macos` | Apple Silicon DMG (`macos-latest`) + Intel DMG (`macos-15-intel`) |
+| `Inbox Brief <version> for Windows` | `v<version>-windows` | x64 installer + portable zip (`windows-latest`) |
 
 It runs when:
 
-- you **push to `main`** — publishes/updates the release for the version in `inbox_brief/__init__.py` (currently `1.0.0`);
-- you **push a tag** such as `v1.0.0` — publishes that version;
+- you **push to `main`** — publishes/updates both releases for the version in `inbox_brief/__init__.py` (currently `1.0.0`);
+- you **push a tag** such as `v1.0.0` — publishes that version as the macOS release and the Windows release;
 - you click **Actions → Build and Release → Run workflow** and optionally type a version.
 
-The first push to `main` creates the release for the current version; later pushes update that release's assets. To publish a brand-new release, bump `__version__` in `inbox_brief/__init__.py` (and optionally commit a tag) and push.
-
-Each release includes:
-
-- macOS Apple Silicon DMG (`macos-latest` runner)
-- macOS Intel DMG (`macos-15-intel` runner)
-- Windows x64 installer and portable zip (`windows-latest` runner)
+The first push to `main` creates both releases for the current version; later pushes update those two releases' assets. To publish a brand-new pair, bump `__version__` in `inbox_brief/__init__.py` (and optionally commit a tag) and push.
 
 The workflow uses the automatic `GITHUB_TOKEN` with `contents: write`. If your organization restricts workflow permissions, enable **Read and write permissions** under **Settings → Actions → General → Workflow permissions**. No signing secrets are required; the builds are ad-hoc/unsigned and the release notes explain the first-launch prompts.
 
@@ -300,7 +295,7 @@ email_summarizer/
 ├── build/
 │   ├── make_icon.py                # Draws icon (Pillow) → PNG, .icns, .ico
 │   └── windows/InboxBrief.iss      # Inno Setup installer script
-├── .github/workflows/release.yml   # CI: macOS + Windows builds → GitHub Release
+├── .github/workflows/release.yml   # CI: macOS + Windows builds → two GitHub Releases
 ├── inbox_brief/
 │   ├── __init__.py                 # APP_NAME, BUNDLE_ID, __version__
 │   ├── errors.py                   # User-facing error types
